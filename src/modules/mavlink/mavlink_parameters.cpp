@@ -42,10 +42,12 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include "mavlink_parameters.h"
 #include "mavlink_main.h"
 #include <lib/systemlib/mavlink_log.h>
+#include <lib/parameters/param_security.hpp>
 
 MavlinkParametersManager::MavlinkParametersManager(Mavlink &mavlink) :
 	_mavlink(mavlink)
@@ -229,6 +231,14 @@ MavlinkParametersManager::handle_message(const mavlink_message_t *msg)
 				} else if (param_is_readonly(param)) {
 					PX4_WARN("param %s is read-only", name);
 					send_error(MAV_PARAM_ERROR_READ_ONLY, name, -1, msg->sysid, msg->compid);
+
+				} else if (fw_param_is_secure(name)) {
+					// @SECURE param — must use SecureCommand op 8
+					send_param(param);
+
+				} else if (fw_param_is_locked(name)) {
+					// @LOCKED param — blocked while FW_LOCK == 1
+					send_param(param);
 
 				} else {
 					// According to the mavlink spec we should always acknowledge a write operation.
