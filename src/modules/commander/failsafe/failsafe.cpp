@@ -132,6 +132,34 @@ FailsafeBase::ActionOptions Failsafe::fromGfActParam(int param_value)
 }
 
 
+FailsafeBase::ActionOptions Failsafe::fromOdidFlyingNotAllowedActParam(int param_value)
+{
+	ActionOptions options{};
+
+	switch (odid_flying_not_allowed_action(param_value)) {
+	case odid_flying_not_allowed_action::Disabled:
+	default:
+		options.action = Action::None;
+		break;
+
+	case odid_flying_not_allowed_action::Warning:
+		options.action = Action::Warn;
+		break;
+
+	case odid_flying_not_allowed_action::RTL:
+		options.action = Action::RTL;
+		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
+		break;
+
+	case odid_flying_not_allowed_action::Land:
+		options.action = Action::Land;
+		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
+		break;
+	}
+
+	return options;
+}
+
 FailsafeBase::ActionOptions Failsafe::fromActuatorFailureActParam(int param_value)
 {
 	ActionOptions options{};
@@ -694,6 +722,7 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 	CHECK_FAILSAFE(status_flags, fd_imbalanced_prop, Action::Warn);
 	CHECK_FAILSAFE(status_flags, fd_motor_failure, fromActuatorFailureActParam(_param_com_actuator_failure_act.get()));
 	CHECK_FAILSAFE(status_flags, gnss_lost, fromGnssLossActParam(_param_com_gnssloss_act.get()));
+	CHECK_FAILSAFE(status_flags, odid_flying_not_allowed, fromOdidFlyingNotAllowedActParam(_param_com_odid_fs_act.get()));
 
 
 
