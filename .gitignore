@@ -120,3 +120,4 @@ _emscripten_sdk/
 # Claude Code local settings
 .claude/settings.local.json
 Tools/odid/tests/results/
+docs/yaapu_crsf_passthrough.md
