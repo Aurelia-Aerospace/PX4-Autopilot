@@ -110,3 +110,10 @@ if (NOT DEFINED CONFIG_BUILD_FLAT AND "${PX4_PLATFORM}" MATCHES "nuttx")
 endif()
 
 endif()
+
+# sitl test builds have no PX4_CRYPTO, so the test compiles monocypher itself
+px4_add_unit_gtest(SRC RidAuthTest.cpp
+	EXTRA_SRCS monocypher/src/monocypher.c
+	INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/monocypher/src
+	COMPILE_FLAGS -Wno-shadow
+)
