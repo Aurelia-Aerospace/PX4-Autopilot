@@ -148,13 +148,16 @@ FailsafeBase::ActionOptions Failsafe::fromOdidFlyingNotAllowedActParam(int param
 
 	case odid_flying_not_allowed_action::RTL:
 		options.action = Action::RTL;
-		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
 		break;
 
 	case odid_flying_not_allowed_action::Land:
 		options.action = Action::Land;
-		options.clear_condition = ClearCondition::OnModeChangeOrDisarm;
 		break;
+	}
+
+	// zone failsafe holds until disarm: a stale RID status must not clear it, no pilot takeover, no GCS deferral
+	if (options.action > Action::Warn) {
+		options.clearOn(ClearCondition::OnDisarm).allowUserTakeover(UserTakeoverAllowed::Never).cannotBeDeferred();
 	}
 
 	return options;
