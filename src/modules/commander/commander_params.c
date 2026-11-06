@@ -846,9 +846,11 @@ PARAM_DEFINE_INT32(COM_ARM_ODID, 0);
 /**
  * ODID flying-not-allowed in-flight failsafe action
  *
- * Action to take when the Open Drone ID module reports that flying
- * is not allowed (e.g. restricted airspace).
- * RTL will fall back to Land if global position is unavailable.
+ * Action to take when the Remote ID module reports ArmStatus 3
+ * (flying not allowed, e.g. restricted airspace).
+ * The action holds until disarm: no pilot takeover, and a stale
+ * Remote ID status does not clear it.
+ * Falls back to Land, then Descend, if position is unavailable.
  *
  * @group Commander
  * @value 0 Disabled
