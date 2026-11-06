@@ -34,8 +34,11 @@
 #include <gtest/gtest.h>
 
 #include "Common.hpp"
+#include "checks/openDroneIDCheck.hpp"
 #include <uORB/topics/event.h>
+#include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
+#include <unistd.h>
 
 #include <stdint.h>
 
@@ -284,4 +287,45 @@ TEST_F(ReporterTest, reporting_multiple)
 			ASSERT_FALSE(event_sub.updated());
 		}
 	}
+}
+
+TEST_F(ReporterTest, odid_flying_not_allowed_debounce)
+{
+	param_control_autosave(false); // autosave schedules on hrt, which is not running in tests -> param_set would block
+	int32_t one = 1;
+	param_set(param_handle(px4::params::COM_ARM_ODID), &one);
+	param_set(param_handle(px4::params::COM_ODID_FS_ACT), &one);
+
+	vehicle_status_s status{};
+	status.open_drone_id_system_present = true;
+	status.open_drone_id_system_healthy = true;
+	Context context{status};
+	failsafe_flags_s failsafe_flags{};
+	Report reporter{failsafe_flags, 0_s};
+	OpenDroneIDChecks check; // after param_set: params are read on construction
+
+	uORB::Publication<open_drone_id_arm_status_s> pub{ORB_ID(open_drone_id_arm_status)};
+	auto step = [&](uint8_t arm_status_value) {
+		usleep(10); // distinct timestamp per message
+		open_drone_id_arm_status_s msg{};
+		msg.timestamp = hrt_absolute_time();
+		msg.status = arm_status_value;
+		pub.publish(msg);
+		check.checkAndReport(context, reporter);
+		return failsafe_flags.odid_flying_not_allowed;
+	};
+	const uint8_t NOT_ALLOWED = open_drone_id_arm_status_s::ODID_ARM_STATUS_FAIL_FLYING_NOT_ALLOWED;
+
+	EXPECT_FALSE(step(NOT_ALLOWED));
+	check.checkAndReport(context, reporter); // re-read of the same message must not count
+	check.checkAndReport(context, reporter);
+	EXPECT_FALSE(failsafe_flags.odid_flying_not_allowed);
+	EXPECT_FALSE(step(NOT_ALLOWED));
+	EXPECT_TRUE(step(NOT_ALLOWED));
+	EXPECT_TRUE(step(NOT_ALLOWED));
+
+	EXPECT_FALSE(step(open_drone_id_arm_status_s::ODID_ARM_STATUS_GOOD_TO_ARM)); // any other status resets
+	EXPECT_FALSE(step(NOT_ALLOWED));
+	EXPECT_FALSE(step(NOT_ALLOWED));
+	EXPECT_TRUE(step(NOT_ALLOWED));
 }

@@ -52,4 +52,6 @@ private:
 				       )
 
 	uORB::Subscription _open_drone_id_arm_status_sub{ORB_ID(open_drone_id_arm_status)};
+	hrt_abstime _arm_status_last_timestamp{0};
+	int _flying_not_allowed_count{0};
 };
