@@ -1379,12 +1379,14 @@ Mavlink::send_autopilot_capabilities()
 		msg.uid2[0] += mavlink_system.sysid - 1;
 #endif /* CONFIG_ARCH_BOARD_PX4_SITL */
 		mavlink_msg_autopilot_version_send_struct(get_channel(), &msg);
+#ifdef MAVLINK_AURELIA_H // only the Aurelia ODID boards build the aurelia dialect (CONFIG_MAVLINK_DIALECT="aurelia")
 		// the Aurelia build version, as ArduPilot's AP_CUSTOM_FIRMWARE_STRING: Assist reads it on connect
 		static constexpr char AURELIA_FW_STRING[] = "Aurelia V4.1.0";
 		static_assert(sizeof(AURELIA_FW_STRING) <= MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN, "banner too long");
 		char text[MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN] {}; // the send copies the whole field: never pass the short literal
 		memcpy(text, AURELIA_FW_STRING, sizeof(AURELIA_FW_STRING));
 		mavlink_msg_statustext_send(get_channel(), MAV_SEVERITY_INFO, text, 0, 0);
+#endif // MAVLINK_AURELIA_H
 		return true;
 	}
 
