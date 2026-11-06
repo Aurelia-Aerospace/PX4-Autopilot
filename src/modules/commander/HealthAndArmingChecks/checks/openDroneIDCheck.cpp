@@ -85,18 +85,24 @@ void OpenDroneIDChecks::checkAndReport(const Context &context, Report &reporter)
 		}
 	}
 
-	// In-flight: check ODID module flying_allowed status
-	bool flying_not_allowed = false;
+	// In-flight: check ODID module flying_allowed status, debounced like ArduCopter:
+	// 3 consecutive distinct (by timestamp) fresh ArmStatus messages with status 3
+	open_drone_id_arm_status_s arm_status{};
 
-	if (_param_com_odid_fs_act.get() > 0) {
-		open_drone_id_arm_status_s arm_status{};
-
-		if (_open_drone_id_arm_status_sub.copy(&arm_status)
-		    && hrt_elapsed_time(&arm_status.timestamp) < 5_s) {
-			flying_not_allowed = (arm_status.status == open_drone_id_arm_status_s::ODID_ARM_STATUS_FAIL_FLYING_NOT_ALLOWED);
+	if (_param_com_odid_fs_act.get() > 0
+	    && _open_drone_id_arm_status_sub.copy(&arm_status)
+	    && hrt_elapsed_time(&arm_status.timestamp) < 5_s) {
+		if (arm_status.timestamp != _arm_status_last_timestamp) {
+			_arm_status_last_timestamp = arm_status.timestamp;
+			const bool not_allowed = arm_status.status == open_drone_id_arm_status_s::ODID_ARM_STATUS_FAIL_FLYING_NOT_ALLOWED;
+			_flying_not_allowed_count = not_allowed ? (_flying_not_allowed_count < 3 ? _flying_not_allowed_count + 1 : 3) : 0;
 		}
+
+	} else {
+		_flying_not_allowed_count = 0;
 	}
 
+	const bool flying_not_allowed = _flying_not_allowed_count >= 3;
 	reporter.failsafeFlags().odid_flying_not_allowed = flying_not_allowed;
 
 	if (flying_not_allowed && reporter.mavlink_log_pub()) {
