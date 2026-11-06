@@ -60,6 +60,10 @@
 
 #include <px4_platform_common/module_params.h>
 
+#ifdef PX4_CRYPTO
+#include <lib/crypto/rid_auth.hpp>
+#endif
+
 class UavcanRemoteIDController : public ModuleParams
 {
 public:
@@ -149,6 +153,14 @@ private:
 
 #ifdef PX4_CRYPTO
 	void handle_secure_command_local(const secure_command_request_s &req);
+
+	void send_auth_challenge(uint8_t node_id);
+	void auth_client_cb(const uavcan::ServiceCallResult<dronecan::remoteid::SecureCommand> &result);
+
+	// own client: auth must not share the relay/OTA client and its pending-state flags
+	uavcan::ServiceClient<dronecan::remoteid::SecureCommand, SecureCommandClientBinder> _uavcan_auth_client;
+	RidAuth  _rid_auth{};
+	uint64_t _auth_failed_text_us{0};
 
 	uint8_t _session_key[32]{};
 	bool    _session_valid{false};

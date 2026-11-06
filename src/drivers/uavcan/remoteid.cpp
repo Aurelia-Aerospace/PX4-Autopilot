@@ -113,31 +113,12 @@ static int rid_key_read(uint8_t *buf, size_t len)
 	return (n == (ssize_t)len) ? 0 : -1;
 }
 
+#ifdef PX4_CRYPTO
+// The RID module's public key: the trust anchor for its auth answers. Written only from the module's
+// GENERATE_RID_KEY answer to a session-authenticated request (ArduPilot set_rid_public_key).
 static int rid_key_write(const uint8_t *buf, size_t len)
 {
 	int fd = open(RID_KEY_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	if (fd < 0) { return -1; }
-	ssize_t n = write(fd, buf, len);
-	close(fd);
-	return (n == (ssize_t)len) ? 0 : -1;
-}
-
-#ifdef PX4_CRYPTO
-// ponytail: secret key on SD — upgrade to HSM/eFuse if hardware supports it
-static constexpr const char *RID_SECKEY_PATH = "/fs/microsd/rid_seckey.bin";
-
-static int rid_seckey_read(uint8_t *buf, size_t len)
-{
-	int fd = open(RID_SECKEY_PATH, O_RDONLY);
-	if (fd < 0) { return -1; }
-	ssize_t n = read(fd, buf, len);
-	close(fd);
-	return (n == (ssize_t)len) ? 0 : -1;
-}
-
-static int rid_seckey_write(const uint8_t *buf, size_t len)
-{
-	int fd = open(RID_SECKEY_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (fd < 0) { return -1; }
 	ssize_t n = write(fd, buf, len);
 	close(fd);
@@ -159,6 +140,9 @@ UavcanRemoteIDController::UavcanRemoteIDController(uavcan::INode &node) :
 	_uavcan_sub_arm_status(node),
 	_uavcan_secure_command_server(node),
 	_uavcan_secure_command_client(node)
+#ifdef PX4_CRYPTO
+	, _uavcan_auth_client(node)
+#endif
 {
 }
 
@@ -188,6 +172,10 @@ int UavcanRemoteIDController::init()
 
 	_uavcan_secure_command_client.setCallback(
 		SecureCommandClientBinder(this, &UavcanRemoteIDController::secure_command_client_cb));
+
+#ifdef PX4_CRYPTO
+	_uavcan_auth_client.setCallback(SecureCommandClientBinder(this, &UavcanRemoteIDController::auth_client_cb));
+#endif
 
 	return 0;
 }
@@ -282,12 +270,23 @@ void UavcanRemoteIDController::periodic_update(const uavcan::TimerEvent &)
 			// Non-OTA DroneCAN commands (e.g. GENERATE_RID_KEY, SET_REMOTEID_CONFIG)
 			// SET_REMOTEID_CONFIG (op 6): verified by RID module key, not PX4 — reject oversized payloads
 			static constexpr uint32_t DRONECAN_MAX_PAYLOAD = 220;
-			if ((uint32_t)req.data_length + req.sig_length > DRONECAN_MAX_PAYLOAD) {
+			bool denied = (uint32_t)req.data_length + req.sig_length > DRONECAN_MAX_PAYLOAD;
+#ifdef PX4_CRYPTO
+			// the module's answer becomes the RID trust anchor: only an operator session may ask for it
+			// (ArduPilot runs GENERATE_RID_KEY after check_signature)
+			if (req.operation == MAV_OP_GENERATE_RID_KEY) {
+				static constexpr uint8_t label[] = "gen_rid_key";
+				uint8_t expected_mac[16];
+				crypto_blake2b_general(expected_mac, 16, _session_key, 32, label, sizeof(label) - 1);
+				denied = denied || !_session_valid || req.data_length < 16 || crypto_verify16(expected_mac, req.data) != 0;
+			}
+#endif
+			if (denied) {
 				secure_command_reply_s reply{};
 				reply.timestamp = hrt_absolute_time();
 				reply.sequence  = req.sequence;
 				reply.operation = req.operation;
-				reply.result    = 2; // MAV_RESULT_DENIED — payload exceeds 220 bytes
+				reply.result    = 2; // MAV_RESULT_DENIED — payload exceeds 220 bytes or bad session MAC
 				_secure_command_reply_pub.publish(reply);
 
 			} else {
@@ -592,7 +591,21 @@ void UavcanRemoteIDController::send_operator_id()
 void
 UavcanRemoteIDController::arm_status_sub_cb(const uavcan::ReceivedDataStructure<dronecan::remoteid::ArmStatus> &msg)
 {
-	_rid_node_id = msg.getSrcNodeID().get();
+	const uint8_t node_id = msg.getSrcNodeID().get();
+#ifdef PX4_CRYPTO
+	const RidAuth::Verdict verdict = _rid_auth.on_arm_status(node_id, hrt_absolute_time());
+
+	if (verdict == RidAuth::Verdict::Ignore) {
+		return;
+	}
+
+	if (verdict == RidAuth::Verdict::Challenge) {
+		_rid_node_id = node_id; // the pending node still gets OTA and relayed commands, as in ArduPilot
+		send_auth_challenge(node_id);
+		return; // nothing reaches the arming check or the zone failsafe until the module proves its key
+	}
+#endif
+	_rid_node_id = node_id;
 
 	open_drone_id_arm_status_s arm_status{};
 	arm_status.timestamp = hrt_absolute_time();
@@ -602,6 +615,50 @@ UavcanRemoteIDController::arm_status_sub_cb(const uavcan::ReceivedDataStructure<
 }
 
 #ifdef PX4_CRYPTO
+void UavcanRemoteIDController::send_auth_challenge(uint8_t node_id)
+{
+	// one challenge at a time: a new nonce would void the answer in flight
+	if (_uavcan_auth_client.hasPendingCalls()
+	    || px4_get_secure_random(_rid_auth.nonce, sizeof(_rid_auth.nonce)) != sizeof(_rid_auth.nonce)) {
+		return;
+	}
+
+	dronecan::remoteid::SecureCommand::Request req{};
+	req.sequence  = hrt_absolute_time() / 1000;
+	req.operation = dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_AUTH_CHALLENGE;
+
+	for (uint8_t b : _rid_auth.nonce) { req.data.push_back(b); }
+
+	_uavcan_auth_client.call(uavcan::NodeID(node_id), req);
+}
+
+void UavcanRemoteIDController::auth_client_cb(
+	const uavcan::ServiceCallResult<dronecan::remoteid::SecureCommand> &result)
+{
+	if (!result.isSuccessful()) {
+		return; // timeout: the next ArmStatus challenges again
+	}
+
+	const uint8_t node_id = result.getCallID().server_node_id.get();
+	const auto &rsp = result.getResponse();
+	uint8_t public_key[RID_KEY_LEN];
+	const bool have_key = rid_key_read(public_key, sizeof(public_key)) == 0;
+
+	if (have_key && rsp.operation == dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_AUTH_CHALLENGE
+	    && _rid_auth.on_auth_response(node_id, rsp.data.begin(), rsp.data.size(), public_key, hrt_absolute_time())) {
+		_rid_node_id = node_id;
+		mavlink_log_info(&_mavlink_log_pub, "RID: module ready (node %u)", node_id);
+		return;
+	}
+
+	// a module with the wrong key answers every challenge (2 Hz): say it once every 10 s, as ArduPilot does
+	if (_auth_failed_text_us == 0 || hrt_elapsed_time(&_auth_failed_text_us) >= 10_s) {
+		_auth_failed_text_us = hrt_absolute_time();
+		mavlink_log_warning(&_mavlink_log_pub, "RID: authentication failed (node %u)%s", node_id,
+				    have_key ? "" : ", no RID key on SD");
+	}
+}
+
 void UavcanRemoteIDController::handle_secure_command_local(const secure_command_request_s &req)
 {
 	secure_command_reply_s reply{};
@@ -877,55 +934,6 @@ UavcanRemoteIDController::secure_command_server_cb(
 		break;
 	}
 
-	case dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_SET_PUBLIC_KEYS: {
-		if (req.data.size() == RID_KEY_LEN) {
-			uint8_t key[RID_KEY_LEN];
-			for (size_t i = 0; i < RID_KEY_LEN; ++i) { key[i] = req.data[i]; }
-			rsp.result = (rid_key_write(key, sizeof(key)) == 0)
-				     ? dronecan::remoteid::SecureCommand::Response::RESULT_ACCEPTED
-				     : dronecan::remoteid::SecureCommand::Response::RESULT_FAILED;
-		} else {
-			rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_DENIED;
-		}
-		break;
-	}
-
-	case dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_GENERATE_RID_KEY: {
-#ifdef PX4_CRYPTO
-		uint8_t seed[32], public_key[32];
-		if (px4_get_secure_random(seed, sizeof(seed)) != sizeof(seed)) {
-			rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_FAILED;
-			break;
-		}
-		crypto_ed25519_public_key(public_key, seed);
-		if (rid_seckey_write(seed, sizeof(seed)) != 0 || rid_key_write(public_key, sizeof(public_key)) != 0) {
-			rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_FAILED;
-			break;
-		}
-		for (uint8_t b : public_key) { rsp.data.push_back(b); }
-		rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_ACCEPTED;
-		crypto_wipe(seed, sizeof(seed));
-#endif
-		break;
-	}
-
-	case dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_AUTH_CHALLENGE: {
-#ifdef PX4_CRYPTO
-		uint8_t secret_key[32], public_key[32], signature[64];
-		if (rid_seckey_read(secret_key, sizeof(secret_key)) != 0 || rid_key_read(public_key, sizeof(public_key)) != 0) {
-			rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_FAILED;
-			break;
-		}
-		const uint8_t *msg = req.data.begin();
-		const size_t   msg_len = req.data.size();
-		crypto_ed25519_sign(signature, secret_key, public_key, msg, msg_len);
-		for (uint8_t b : signature) { rsp.data.push_back(b); }
-		rsp.result = dronecan::remoteid::SecureCommand::Response::RESULT_ACCEPTED;
-		crypto_wipe(secret_key, sizeof(secret_key));
-#endif
-		break;
-	}
-
 	case dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_OTA_CHUNK: {
 		// ponytail: no signature verification on chunks — add HMAC check if tampering is a concern
 		static constexpr const char *OTA_STAGING = "/fs/microsd/ota_staging.px4";
@@ -1034,13 +1042,20 @@ void UavcanRemoteIDController::secure_command_client_cb(
 	memcpy(reply.data, rsp.data.begin(), reply.data_length);
 
 	uint32_t mavlink_op = rsp.operation;
-	if (rsp.operation == dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_GENERATE_RID_KEY) {
-		mavlink_op = 9;
-	}
-	reply.operation = mavlink_op;
-
 	static constexpr uint8_t to_mav_result[4] = {0, 2, 4, 3};
 	reply.result = (rsp.result < 4) ? to_mav_result[rsp.result] : 4;
+
+	if (rsp.operation == dronecan::remoteid::SecureCommand::Request::SECURE_COMMAND_GENERATE_RID_KEY) {
+		mavlink_op = 9;
+#ifdef PX4_CRYPTO
+		// the module's new public key is what its auth answers are checked against
+		if (rsp.result == dronecan::remoteid::SecureCommand::Response::RESULT_ACCEPTED
+		    && (rsp.data.size() < RID_KEY_LEN || rid_key_write(rsp.data.begin(), RID_KEY_LEN) != 0)) {
+			reply.result = 4; // MAV_RESULT_FAILED: key not stored, auth would fail
+		}
+#endif
+	}
+	reply.operation = mavlink_op;
 
 	_secure_command_reply_pub.publish(reply);
 }
