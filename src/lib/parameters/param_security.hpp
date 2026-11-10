@@ -9,7 +9,7 @@
 inline bool fw_param_is_secure(const char *name)
 {
 #ifdef PX4_CRYPTO
-	static constexpr const char *list[] = {"FW_LOCK", "FW_SN", nullptr};
+	static constexpr const char *list[] = {"FW_LOCK", "FW_SN", "COM_ARM_ODID", nullptr};
 	for (auto p = list; *p; ++p) { if (strcmp(name, *p) == 0) { return true; } }
 #endif
 	return false;
@@ -24,7 +24,7 @@ inline bool fw_param_is_locked(const char *name)
 	int32_t locked = 0;
 	param_get(fw_lock, &locked);
 	if (!locked) { return false; }
-	static constexpr const char *list[] = {"COM_ARM_ODID", "COM_ODID_FS_ACT", "UAVCAN_ENABLE", nullptr};
+	static constexpr const char *list[] = {"COM_ODID_FS_ACT", "UAVCAN_ENABLE", nullptr};
 	for (auto p = list; *p; ++p) { if (strcmp(name, *p) == 0) { return true; } }
 #endif
 	return false;

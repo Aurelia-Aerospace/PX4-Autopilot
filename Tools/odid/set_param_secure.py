@@ -10,7 +10,7 @@ Protocol:
   3. SET_PARAM (op 8) — data: name[16] | value[4] | MAC[16]
      MAC = BLAKE2b-16(key=session_key, msg="set_param" | name[16] | value[4])
 
-Only @SECURE params (FW_LOCK, FW_SN) are accepted by the board.
+Only @SECURE params (FW_LOCK, FW_SN, COM_ARM_ODID) are accepted by the board.
 """
 import argparse
 import hashlib
