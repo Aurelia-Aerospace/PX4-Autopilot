@@ -80,11 +80,12 @@ def send_secure_command(mav, operation: int, data: bytes = b"", sequence: int = 
     )
 
 
-def wait_reply(mav, operation: int, timeout: float = TIMEOUT):
+def wait_reply(mav, operation: int, timeout: float = TIMEOUT, sequence: int = None):
+    # a late reply to a retried chunk carries the old sequence: skip it, the FC echoes req.sequence
     deadline = time.time() + timeout
     while time.time() < deadline:
         msg = mav.recv_match(type="SECURE_COMMAND_REPLY", blocking=True, timeout=1.0)
-        if msg and msg.operation == operation:
+        if msg and msg.operation == operation and (sequence is None or msg.sequence == sequence):
             return msg
     return None
 
@@ -132,7 +133,7 @@ def send_with_retry(mav, sequence, data_bytes, timeout, retry_delay, label, repl
             return False
         send_chunk(mav, sequence, data_bytes)
         attempts += 1
-        reply = wait_reply(mav, SECURE_COMMAND_OTA_CHUNK, timeout=reply_timeout)
+        reply = wait_reply(mav, SECURE_COMMAND_OTA_CHUNK, timeout=reply_timeout, sequence=sequence)
         if reply is None:
             print(f"  {label}: timeout (attempt {attempts}/{args.max_retries}), retrying...")
             time.sleep(0.2)
