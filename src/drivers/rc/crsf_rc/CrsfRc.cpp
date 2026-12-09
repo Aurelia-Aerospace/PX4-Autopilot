@@ -307,9 +307,9 @@ void CrsfRc::Run()
 
 					// 0x5003: BATT1 passthrough (yaapu uses it for batt1volt/current/mah display)
 					// voltage: bits0-8 in 0.1V (decivolts, max 51.1V); current: bit9=exp + bits10-16=man in dA; mah: bits17-31
-					uint16_t volt_enc = (uint16_t)(battery_status.voltage_filtered_v * 10.0f);
+					uint16_t volt_enc = (uint16_t)(battery_status.voltage_v * 10.0f);
 					if (volt_enc > 511) { volt_enc = 511; }
-					float cur_a = battery_status.current_filtered_a;
+					float cur_a = battery_status.current_a;
 					uint8_t cur_exp = (cur_a * 10.0f > 127.0f) ? 1 : 0;
 					uint8_t cur_man = cur_exp ? (uint8_t)(cur_a < 127.0f ? cur_a : 127.0f)
 							           : (uint8_t)(cur_a * 10.0f);
