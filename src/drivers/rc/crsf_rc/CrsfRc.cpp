@@ -485,8 +485,13 @@ void CrsfRc::Run()
 					if (thr_pct > 100.0f) { thr_pct = 100.0f; }
 					uint8_t thr6 = (uint8_t)(thr_pct * (63.0f / 100.0f));
 
+					// bit7: flying (yaapu "landComplete"); no land detector data counts as landed
+					vehicle_land_detected_s land_detected{};
+					const bool flying = _vehicle_land_detected_sub.copy(&land_detected) && !land_detected.landed;
+
 					this->SendTelemetryPassthrough(0x5001,
 								       (fm_index & 0x1F)
+								       | ((uint32_t)flying << 7)
 								       | ((uint32_t)armed << 8)
 								       | ((uint32_t)thr6 << 19));
 				}
