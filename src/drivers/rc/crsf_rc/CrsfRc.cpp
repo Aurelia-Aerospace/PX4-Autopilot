@@ -516,7 +516,7 @@ void CrsfRc::Run()
 					// vehicle_type: 1=rotary, 2=fixed_wing, 3=rover → yaapu frameTypes: 0=copter, 1=plane, 10=rover
 					uint8_t frame_type_val;
 
-					switch (vehicle_status.vehicle_type) {
+					switch (_vehicle_status.vehicle_type) {
 					case vehicle_status_s::VEHICLE_TYPE_FIXED_WING: frame_type_val = 1;  break;
 					case vehicle_status_s::VEHICLE_TYPE_ROVER:      frame_type_val = 10; break;
 					default:                                         frame_type_val = 0;  break; // copter
@@ -525,10 +525,10 @@ void CrsfRc::Run()
 					this->SendTelemetryPassthrough(0x5007, (1u << 24) | frame_type_val);
 
 					// 0x5001: AP STATUS — armed bit + flight mode index for copter_px4.lua / plane_px4.lua
-					uint8_t armed = (vehicle_status.arming_state == vehicle_status_s::ARMING_STATE_ARMED) ? 1 : 0;
+					uint8_t armed = (_vehicle_status.arming_state == vehicle_status_s::ARMING_STATE_ARMED) ? 1 : 0;
 					uint8_t fm_index;
 
-					switch (vehicle_status.nav_state) {
+					switch (_vehicle_status.nav_state) {
 					case vehicle_status_s::NAVIGATION_STATE_MANUAL:          fm_index = 0;  break;
 					case vehicle_status_s::NAVIGATION_STATE_ALTCTL:          fm_index = 1;  break;
 					case vehicle_status_s::NAVIGATION_STATE_POSCTL:          fm_index = 2;  break;
