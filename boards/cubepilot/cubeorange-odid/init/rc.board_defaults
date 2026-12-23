@@ -12,7 +12,7 @@ param set-default BAT2_A_PER_V 17
 # Disable IMU thermal control
 param set-default SENS_EN_THERMAL 0
 
-param set-default -s SENS_TEMP_ID 2621474
+param set-default -s HEATER1_SENS_ID 2621474
 
 # ODID: enforce RemoteID system presence before arming
 param set-default COM_ARM_ODID 2

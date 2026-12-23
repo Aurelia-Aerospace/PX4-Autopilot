@@ -1,6 +1,6 @@
 /****************************************************************************
  * Firmware table of contents for secure boot signature verification.
- * The linker places this struct at BOOT_DELAY_ADDRESS+8 (0x1a8 from app
+ * The linker places this struct at BOARD_IMAGE_TOC_OFFSET (0x2a8 from app
  * start), where the bootloader's find_toc() looks for it.
  ****************************************************************************/
 
